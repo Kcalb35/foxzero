@@ -1,12 +1,44 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use foxzero::{
+    search::{Policy, Search},
     solo::{Action, Solo, State, Throw},
     Engine, Event,
 };
 use serde_json::{json, Value};
 type Move = Event<Action, Throw>;
-static MODEL: std::sync::LazyLock<foxzero::a0::Model> =
-    std::sync::LazyLock::new(|| foxzero::a0::Model::from_bytes(include_bytes!("../b3align-s101-V68.bin")));
+static MODEL: std::sync::LazyLock<foxzero::a0::Model> = std::sync::LazyLock::new(|| {
+    foxzero::a0::Model::from_bytes(include_bytes!("../../../models/zero-roll-s101-V74.bin"))
+});
+
+// Reuse only for an uninterrupted sequence of actions on the same throw.
+struct Analysis {
+    events: Vec<Move>,
+    tree: Search<'static>,
+}
+
+impl Analysis {
+    fn estimates(&mut self, s: &State, events: &[Move]) -> Result<Vec<f32>, String> {
+        if !matches!(events.strip_prefix(self.events.as_slice()),
+            Some(rest) if rest.iter().all(|e| matches!(e, Event::Action(_))))
+        {
+            self.tree.reset();
+        }
+        self.events.clear();
+        self.events.extend_from_slice(events);
+        if s.action_list().is_empty() {
+            return Ok(Vec::new());
+        }
+        let d = self.tree.decide(s)?;
+        Ok(d.candidates.into_iter().map(|(_, v)| v).collect())
+    }
+}
+
+thread_local! {
+    static ANALYSIS: std::cell::RefCell<Analysis> = std::cell::RefCell::new(Analysis {
+        events: Vec::new(),
+        tree: Search::new(&MODEL, Policy::ZeroRoll),
+    });
+}
 
 fn snapshot(s: &State) -> Value {
     let mut v = json!(s);
@@ -71,11 +103,8 @@ fn play(mut events: Vec<Move>, roll: bool) -> Result<Value, String> {
         events.push(e);
     }
     let mut previews = vec![];
-    let mut estimates = vec![];
+    let estimates = ANALYSIS.with_borrow_mut(|analysis| analysis.estimates(&s, &events))?;
     for a in s.actions() {
-        // The desktop exposes forced fills. The value model sees the settled state.
-        let settled = Solo.advance(&s, &Event::Action(a))?;
-        estimates.push(MODEL.afterstate(&settled)?);
         let next = Solo.interactive(&s, &Event::Action(a))?;
         previews.push(next.scores().iter().sum::<i32>());
     }
@@ -83,77 +112,15 @@ fn play(mut events: Vec<Move>, roll: bool) -> Result<Value, String> {
         json!({"regular":regular,"spent":spent,"s":snapshot(&s),"events":events,"history":history,"previews":previews,"estimates":estimates}),
     )
 }
-#[tauri::command]
-fn review(seed: u32) -> Result<Vec<Value>, String> {
-    let raw = match seed {
-        9002980 => include_str!("../b3a-9002980.json"),
-        9007356 => include_str!("../b3a-9007356.json"),
-        9008409 => include_str!("../b3a-9008409.json"),
-        9008958 => include_str!("../b3a-9008958.json"),
-        _ => return Err("未知复盘".into()),
-    };
-    let mut record: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    let events =
-        migrate(serde_json::from_value(record["events"].take()).map_err(|e| e.to_string())?)?;
-    let mut frames = Vec::with_capacity(events.len() + 1);
-    for i in 0..=events.len() {
-        frames.push(play(events[..i].to_vec(), false)?);
-    }
-    let end = &frames[events.len()]["s"];
-    let total: i64 = end["scores"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_i64().unwrap())
-        .sum();
-    if record["seed"] != seed || end["phase"] != "End" || record["score"] != total {
-        return Err("复盘校验失败".into());
-    }
-    Ok(frames)
-}
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![play, migrate, review])
+        .invoke_handler(tauri::generate_handler![play, migrate])
         .run(tauri::generate_context!())
         .expect("desktop startup failed");
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn archived_games_match_model() {
-        for seed in [9002980, 9007356, 9008409, 9008958] {
-            let frames = review(seed).unwrap();
-            let last = &frames.last().unwrap()["s"];
-            println!(
-                "{seed} {} steps {} foxes {} scores",
-                frames.len() - 1,
-                last["foxes"],
-                last["scores"]
-            );
-            for (i, pair) in frames.windows(2).enumerate() {
-                let v = &pair[0];
-                let a = &pair[1]["events"][i]["action"];
-                if !a.is_null() {
-                    let idx = v["s"]["actions"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .position(|x| x == a)
-                        .unwrap();
-                    let score = v["estimates"][idx].as_f64().unwrap();
-                    assert!(v["estimates"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .all(|x| x.as_f64().unwrap() <= score));
-                    if seed == 9002980 {
-                        println!("{} {} {:.1}", i + 1, a, score);
-                    }
-                }
-            }
-        }
-    }
     #[test]
     fn autoplay_to_end() {
         for seed in 0..10 {
@@ -165,20 +132,14 @@ mod tests {
                 let event = if let Some(t) = state.sample_fast(&mut rng) {
                     Event::Chance(t)
                 } else {
-                    let options = state.actions();
-                    let mut best = f64::NEG_INFINITY;
-                    let mut choice = 0;
-                    for (i, a) in options.iter().enumerate() {
-                        let score = view["estimates"][i].as_f64().unwrap();
-                        let mut copy = state;
-                        copy.apply_legal_action_fast(*a);
-                        assert!((score - MODEL.afterstate(&copy).unwrap() as f64).abs() < 0.0001);
-                        if score > best {
-                            best = score;
-                            choice = i;
-                        }
-                    }
-                    Event::Action(options[choice])
+                    let d = foxzero::search::decide(&state, &MODEL, Policy::ZeroRoll).unwrap();
+                    let values: Vec<_> = d.candidates.iter().map(|(_, v)| *v).collect();
+                    assert_eq!(view["estimates"], json!(values));
+                    assert_eq!(
+                        view["s"]["actions"],
+                        json!(d.candidates.iter().map(|(a, _)| a).collect::<Vec<_>>())
+                    );
+                    Event::Action(d.candidates[d.best].0)
                 };
                 state = Solo.interactive(&state, &event).unwrap();
                 events.push(event);

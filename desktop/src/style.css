@@ -39,7 +39,6 @@ h1 {
   font-size: 25px;
   letter-spacing: -1px;
 }
-.tag,
 .list small {
   color: #637581;
   background: #e5e9e6;
@@ -599,10 +598,3 @@ aside .total { font-size: 36px; margin: 2px 0 6px; }
   outline: 3px solid #ffbc32; outline-offset: 2px; box-shadow: 0 0 0 3px #253449, 0 0 14px #ffbd37;
 }
 .log .list button { padding: 4px; font-size: 12px; text-align: left; }
-.archive-picker { font: inherit; border: 1px solid #c5d3d3; color: #203948; cursor: pointer; }
-.scrubber { width: 100%; display: grid; gap: 10px; text-align: center; }
-.scrubber input { width: 100%; accent-color: #58e0cb; cursor: pointer; }
-.scrubber > div { display: flex; justify-content: space-evenly; }
-.scrubber button { padding: 7px 4px; font-size: 13px; }
-.scrubber button:disabled { opacity: .45; }
-.scrubber span { font-size: 13px; }
