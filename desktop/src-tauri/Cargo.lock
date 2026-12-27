@@ -792,6 +792,7 @@ name = "foxzero"
 version = "0.1.0"
 dependencies = [
  "rand",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]

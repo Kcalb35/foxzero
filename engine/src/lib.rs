@@ -185,5 +185,6 @@ mod tests {
 }
 pub mod a0;
 pub mod rng;
+pub mod search;
 pub mod sim;
 pub mod solo;

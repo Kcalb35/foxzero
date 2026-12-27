@@ -109,12 +109,15 @@ def sync_device(device):
         torch.cuda.synchronize(device)
 
 
-def simulate(root, name, model, seed, games, eps, threads, mode, max_choice=None):
+def simulate(root, name, model, seed, games, eps, threads, mode, max_choice=None, *, zero_roll=False):
     prefix = root / name
     args = [str(EXE), str(model), str(prefix), str(seed), str(games), str(eps), str(threads), mode]
     if mode == "train-deviate":
         args.append(str(max_choice if max_choice is not None else 40))
+    if zero_roll:
+        args.append("--zero-roll")
     meta = json.loads(subprocess.check_output(args))
+    assert meta.get("zero_roll", False) == zero_roll
     scores = np.fromfile(prefix.with_suffix(".scores"), "<u2").astype(float)
     assert len(scores) == games
     meta.update(mean=float(scores.mean()), command=args)
@@ -294,6 +297,7 @@ def build_config(args, device):
         rules="solo/v1",
         align_b3_each_gen=True,
         no_bias_decay=True,
+        zero_roll=args.zero_roll,
         train_seed=args.train_seed,
         seed_base=args.seed_base,
         batch=BATCH,
@@ -332,6 +336,7 @@ def main():
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--train-threads", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--zero-roll", action="store_true", help="Use 0-roll after D0 and validate both policies")
     args = parser.parse_args()
 
     if args.device == "cuda":
@@ -351,6 +356,7 @@ def main():
         saved = json.loads((root / "config.json").read_text(encoding="utf-8"))
         config = build_config(args, device)
         assert saved["stages"] == config["stages"], "stage schedule mismatch"
+        assert saved.get("zero_roll", False) == args.zero_roll, "self-play policy mismatch"
         assert saved["train_seed"] == config["train_seed"], "train_seed mismatch"
         assert saved["seed_base"] == config["seed_base"], "seed_base mismatch"
         opt = make_optimizer(net, config["stages"][0]["lr"])
@@ -420,6 +426,7 @@ def main():
         simulate(
             root, f"D{parent}", previous, base, st["games"], st["eps"],
             config["threads"], st["mode"], st.get("max_choice"),
+            zero_roll=args.zero_roll and previous != "-",
         )
 
         needed = list(range(max(replay_start, gen - 3), gen))
@@ -453,6 +460,12 @@ def main():
         opening = float(rounds[0])
         bias = opening - float(scores.mean())
         dist = distribution(scores)
+        extra = {}
+        if args.zero_roll:
+            zero, zero_meta = simulate(root, f"Z{gen}", path, VAL_SEED, VAL_GAMES, 0,
+                                       config["threads"], "eval", zero_roll=True)
+            extra["zero_roll"] = dict(distribution=distribution(zero), evaluation=zero_meta,
+                                      paired=interval(zero - scores))
 
         diff = {"random": [float(v) for v in interval(scores - random_scores)]}
         if gen > 1:
@@ -482,6 +495,7 @@ def main():
             diagnostics=diag,
             epochs=history,
             evaluation=meta,
+            **extra,
         )
         if switch_source_gen is not None:
             report["switch_source_gen"] = switch_source_gen
@@ -513,8 +527,6 @@ def main():
         if improved:
             shutil.copyfile(path, root / "best.bin")
             shutil.copyfile(root / f"V{gen}.pt", root / "best.pt")
-        shutil.copyfile(path, root / "next.bin")
-        (root / "next.bin").unlink(missing_ok=True)
         torch.save(ck, root / "next.pt")
         (root / "next.pt").replace(root / "latest.pt")
 

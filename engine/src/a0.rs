@@ -88,6 +88,23 @@ impl Model {
         }
     }
     pub fn score(&self, x: &Features) -> f32 {
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx") {
+            // SAFETY: runtime detection includes OS support for AVX registers.
+            return unsafe { self.score_avx(x) };
+        }
+        self.score_inner(x)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    fn score_avx(&self, x: &Features) -> f32 {
+        self.score_inner(x)
+    }
+
+    // Vectorize independent output units without changing accumulation order.
+    #[inline(always)]
+    fn score_inner(&self, x: &Features) -> f32 {
         let w = &self.w;
         let mut a = [0f32; 128];
         a.copy_from_slice(&w[20480..20608]);
@@ -129,6 +146,20 @@ impl Model {
 mod tests {
     use super::*;
     use crate::{Engine, solo::Solo};
+
+    #[test]
+    fn dispatched_score_matches_portable_bits() {
+        let model = Model::from_bytes(include_bytes!(
+            "../../desktop/src-tauri/b3align-s101-V68.bin"
+        ));
+        for seed in 0..32 {
+            for step in crate::solo::random_game(seed).steps {
+                let x = encode(&step.after).unwrap();
+                assert_eq!(model.score(&x).to_bits(), model.score_inner(&x).to_bits());
+            }
+        }
+    }
+
     #[test]
     fn double_lines_chain_and_undo() {
         use crate::solo::Action::Fill;
