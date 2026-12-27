@@ -1,0 +1,23 @@
+{
+  "productName": "FoxZero",
+  "version": "0.1.0",
+  "identifier": "local.foxzero.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "FoxZero",
+        "width": 1230,
+        "height": 870,
+        "minWidth": 960,
+        "minHeight": 720
+      }
+    ]
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
