@@ -571,3 +571,38 @@ aside {
 }
 .placed:not(:disabled):hover {transform:translate(-50%,-50%);background:none}
 .piece:not(:disabled):hover .die,.placed:not(:disabled):hover .die {filter:brightness(1.08)}
+
+/* V20 advice stays beside the sheet while long candidate lists scroll. */
+aside { height: min(calc(100vh - 102px), 940px); gap: 12px; }
+aside .score { padding: 14px 18px; }
+aside .line { height: clamp(23px, 3.4vh, 32px); }
+aside .total { font-size: 36px; margin: 2px 0 6px; }
+.assistant { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px; gap: 9px; }
+.ai-head, .ai-controls { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.ai-head strong { font-size: 15px; }
+.ai-head button { color: #647581; font-size: 12px; }
+.ai-head button[aria-pressed=true], .top-pick { background: #d9f6ed; color: #086453; }
+.assistant button, .ai-controls select { padding: 6px; font-size: 12px; }
+.ai-controls button { flex: 1; white-space: nowrap; }
+.ai-controls button:first-child { flex: 1.6; }
+.ai-controls button:disabled { opacity: .5; }
+.ai-controls select { color: inherit; border: none; background: #eff3f4; border-radius: 7px; }
+.ai-last, .assistant p, .ai-label { color: #596f7a; font-size: 12px; }
+.ai-last { min-height: 34px; border-bottom: 1px solid #edf0ef; }
+.ai-row { width: 100%; display: grid; grid-template-columns: 1fr 50px 35px; gap: 3px; text-align: right; font-variant-numeric: tabular-nums; }
+.ai-row span:first-child { text-align: left; overflow-wrap: anywhere; }
+.ai-label { padding: 0 6px; }
+.ai-list { overflow-y: auto; min-height: 0; }
+.ai-list button { min-height: 36px; }
+.ai-list button:hover { background: #e7f2f2; }
+.spot.suggested, .piece.suggested, .placed.suggested {
+  outline: 3px solid #ffbc32; outline-offset: 2px; box-shadow: 0 0 0 3px #253449, 0 0 14px #ffbd37;
+}
+.log .list button { padding: 4px; font-size: 12px; text-align: left; }
+.archive-picker { font: inherit; border: 1px solid #c5d3d3; color: #203948; cursor: pointer; }
+.scrubber { width: 100%; display: grid; gap: 10px; text-align: center; }
+.scrubber input { width: 100%; accent-color: #58e0cb; cursor: pointer; }
+.scrubber > div { display: flex; justify-content: space-evenly; }
+.scrubber button { padding: 7px 4px; font-size: 13px; }
+.scrubber button:disabled { opacity: .45; }
+.scrubber span { font-size: 13px; }

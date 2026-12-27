@@ -183,6 +183,7 @@ mod tests {
         assert_eq!(log.verify(&Fixture), Err(Failure::Version));
     }
 }
+pub mod a0;
 pub mod rng;
 pub mod sim;
 pub mod solo;

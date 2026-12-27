@@ -101,7 +101,7 @@ fn full(bits: u16, mask: u16) -> bool {
 }
 
 #[inline]
-fn count_foxes(s: &State) -> u8 {
+pub fn count_foxes(s: &State) -> u8 {
     (full(s.yellow, 0xf000) as u8)
         + (full(s.blue, 0x780) as u8)
         + ((s.green >= 7) as u8)

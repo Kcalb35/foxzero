@@ -35,6 +35,7 @@ type Game = {
   events: Move[];
   history: [number, boolean][];
   previews: number[];
+  estimates: number[];
   s: {
     round: number;
     passive: boolean;
@@ -82,7 +83,7 @@ function describe(e: Move) {
     " → " +
     colors[area(m)] +
     "区 " +
-    (area(m) === 0 ? yellow[Number(v)] : v)
+    (area(m) === 0 ? yellow[Number(v)] + " (" + (Math.floor(+v/4)+1) + "行" + (+v%4+1) + "列)" : v)
   );
 }
 function Die({ n }: { n: number }) {
@@ -107,29 +108,58 @@ const auto = "foxzero-v1",
   slot = auto + "-save";
 const encode = (events:Move[]) => JSON.stringify({version:2,events});
 function App() {
-  const [game, set] = useState<Game>(),
+  const [playing, play] = useState(false);
+  const [delay, speed] = useState(1500);
+  const [assist, hints] = useState(true);
+  const [review, loadReview] = useState<{seed:number; frames:Game[]}>();
+  const [cursor, seek] = useState(0);
+  const [live, set] = useState<Game>(),
     [future, redo] = useState<Move[]>([]),
     [die, select] = useState(-1),
     [preview, show] = useState(-1),
     [modal, dialog] = useState(""),
     [notice, tell] = useState("");
+  const game = review ? review.frames[cursor] : live;
+  const archive = review?.frames.at(-1);
   const busy = useRef(false);
+  function jump(index:number) {
+    play(false);
+    show(-1);
+    select(-1);
+    seek(index);
+  }
+  async function openReview(seed:number) {
+    if (busy.current) return;
+    play(false);
+    busy.current = true;
+    try {
+      const frames = seed ? await invoke<Game[]>("review", {seed}) : [];
+      jump(0);
+      loadReview(seed ? {seed, frames} : undefined);
+    } catch (err) {
+      toast("复盘载入失败 " + String(err));
+    } finally {
+      busy.current = false;
+    }
+  }
   function toast(msg: string) {
     tell(msg);
     setTimeout(() => tell(""), 2300);
   }
   async function run(events: Move[], roll = false, next: Move[] = []) {
-    if (busy.current) return;
+    if (busy.current || review) return;
     busy.current = true;
     try {
       const g = await invoke<Game>("play", { events, roll });
       set(g);
+      if (g.s.phase === "End") play(false);
       redo(next);
       select(-1);
       show(-1);
       dialog(g.s.phase === "End" ? "终局结算" : "");
       localStorage.setItem(auto, encode(g.events));
     } catch (err) {
+      play(false);
       toast("操作失败 " + String(err));
       if (!game && events.length) void setTimeout(() => run([]), 10);
     } finally {
@@ -153,6 +183,36 @@ function App() {
       void run([]);
     }
   }, []);
+  const ranking = game ? range(game.estimates.length).sort((a,b) =>
+    game.estimates[b] - game.estimates[a]) : [];
+  function step() {
+    if (!game || game.s.phase === "End") return;
+    if (archive) {
+      show(-1);
+      seek(cursor+1);
+      if (cursor+1 === archive.events.length) play(false);
+      return;
+    }
+    if (ranking.length === 0) void run(game.events, true);
+    else void run([...game.events, { action: game.s.actions[ranking[0]] }]);
+  }
+  useEffect(() => {
+    if (!playing || modal || !game) return;
+    const timer = window.setTimeout(step, delay);
+    return () => window.clearTimeout(timer);
+  }, [playing, delay, game, modal]);
+  useEffect(() => {
+    if (!archive || modal) return;
+    function key(e:KeyboardEvent) {
+      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        jump(Math.max(0, Math.min(archive!.events.length, cursor + (e.key === "ArrowRight" ? 1 : -1))));
+      }
+    }
+    window.addEventListener("keydown",key);
+    return () => window.removeEventListener("keydown",key);
+  }, [archive,cursor,modal]);
   if (!game) return <main>{notice || "正在准备棋盘…"}</main>;
   const { s, events, history, previews } = game,
     actions = s.actions,
@@ -165,6 +225,11 @@ function App() {
   // Sort display slots only. Engine actions and masks use the original color index.
   const diceOrder = range(s.dice.length).sort((a, b) => s.dice[a] - s.dice[b] || a - b);
   const chosen = die;
+  const nextMove = archive?.events[N];
+  const recorded = nextMove && "action" in nextMove ? nextMove.action : undefined;
+  const focus = preview >= 0 && (assist || playing || review) ? actions[preview] :
+    recorded ?? (assist || playing ? actions[ranking[0]] : undefined);
+  const target = focus && markOf(focus);
   const doAction = (a: Action) => run([...events, { action: a }]);
   const title = bonus
     ? s.pending.at(-1) === "Any"
@@ -235,9 +300,10 @@ function App() {
         key={c + "-" + i}
         style={pos(x, y)}
         className={
-          "spot " + (filled ? "written " : "") + (highlighted ? "legal" : "")
+          "spot " + (filled ? "written " : "") + (highlighted ? "legal" : "") +
+          (target && area(target) === c && (c >= 2 ? i === next : value(target) === i) ? " suggested" : "")
         }
-        disabled={!enabled}
+        disabled={!enabled || !!review}
         onMouseEnter={() => show(index)}
         onMouseLeave={() => show(-1)}
         onClick={() => doAction(actions[index])}
@@ -284,11 +350,12 @@ function App() {
       <button
         key={d}
         type="button"
-        className={ (onSheet ? "placed" : "piece") + " c" + d + (chosen === d ? " selected" : "") }
+        className={ (onSheet ? "placed" : "piece") + " c" + d + (chosen === d ? " selected" : "") +
+          (focus && typeof focus !== "string" && "Take" in focus && focus.Take[0] === d ? " suggested" : "") }
         style={slot === undefined ? undefined : pos(60, 77 + 96 * slot)}
         aria-label={colors[d] + "骰 " + (s.dice[d] || "待掷")}
         aria-pressed={chosen === d}
-        disabled={!interactive}
+        disabled={!interactive || !!review}
         onClick={() => select(chosen === d ? -1 : d)}
       >
         <Die n={s.dice[d]} />
@@ -324,29 +391,36 @@ function App() {
   );
   const reset = () => run([]);
   return (
-    <main>
+    <main onClickCapture={e => {
+      if (!(e.target as HTMLElement).closest(".ai-controls")) play(false);
+    }}>
       <section className="card log" id="history" popover="auto">
             <div className="caption">
               <History />
               操作记录
               <div className="space" />
-              <small>{N} 步</small><button popoverTarget="history" popoverTargetAction="hide" aria-label="关闭记录"><X/></button>
+              <small>{N}{archive && "/"+archive.events.length} 步</small><button popoverTarget="history" popoverTargetAction="hide" aria-label="关闭记录"><X/></button>
             </div>
             <div className="list">
-              {!N && (
+              {!N && !review && (
                 <p>
                   掷出第一把骰子
                   <br />
                   开始你的六轮挑战
                 </p>
               )}
-              {events
+              {(archive?.events ?? events)
                 .map((e, i) => (
                   <div key={i}>
                     <small>
-                      {history[i][0]} · {history[i][1] ? "被" : "主"}
+                      {i+1} · {(archive?.history ?? history)[i][0]}轮{(archive?.history ?? history)[i][1] ? "被" : "主"}
                     </small>
-                    {describe(e)}
+                    <button title="回到此步之前，查看 AI 估分" onClick={() => {
+                      document.getElementById("history")?.hidePopover();
+                      if (review) return jump(i);
+                      hints(true);
+                      void run(events.slice(0,i), false, [...events.slice(i), ...future]);
+                    }}>{describe(e)}</button>
                   </div>
                 ))
                 .reverse()}
@@ -355,10 +429,18 @@ function App() {
       <header>
         <img src="/fox.svg" />
         <h1>FoxZero</h1>
-        <span className="tag">单人模式</span>
+        <select className="tag archive-picker" aria-label="V68 对局复盘" value={review?.seed ?? 0}
+          onChange={e => void openReview(+e.target.value)}>
+          <option value={0}>{review ? "返回原对局" : "V68 复盘 · 选局"}</option>
+          <option value={9002980}>110 分 · 9002980</option>
+          <option value={9007356}>330 分 · 9007356</option>
+          <option value={9008409}>330 分 · 9008409</option>
+          <option value={9008958}>331 分 · 9008958</option>
+        </select>
         <div className="space" />
         <button
           popoverTarget="history"><History/>操作记录</button>
+        {review ? <button className="primary" onClick={() => void openReview(0)}>退出复盘</button> : <>
         <button title="撤销"
           disabled={!N}
           onClick={() =>
@@ -403,6 +485,7 @@ function App() {
           <Plus />
           新游戏
         </button>
+        </>}
       </header>
       <article>
         <div className="left">
@@ -432,6 +515,16 @@ function App() {
               </div>
             </div>
             <div className="bar">
+              {archive ? <div className="scrubber">
+                <b>复盘 · {N} / {archive.events.length} 步</b>
+                <input aria-label="复盘进度" type="range" min={0} max={archive.events.length}
+                  value={N} onChange={e => jump(+e.target.value)}/>
+                <div>
+                  <button disabled={!N} onClick={() => jump(N-1)}>← 上一步</button>
+                  <button className="accent" disabled={end} onClick={() => jump(N+1)}>下一步 →</button>
+                </div>
+                <span>{end ? "复盘结束" : recorded ? "将执行 · "+describe({action:recorded}) : "下一步 · 原局掷骰"}</span>
+              </div> : <>
               <b>{title}</b>
               <div className="space" />
               {rolling && (
@@ -455,11 +548,51 @@ function App() {
               {end && (
                 <button onClick={() => dialog("终局结算")}>查看结算</button>
               )}
+              </>}
             </div>
           </section>
         </div>
         {panel}
         <aside>
+          <section className="card assistant">
+            <div className="ai-head">
+              <strong>AI 助手 · V68</strong>
+              {review ? <button onClick={() => jump(0)}>回到开局</button> : <button aria-pressed={assist} disabled={playing} onClick={() => hints(!assist)}>
+                {assist || playing ? "提示开" : "提示关"}
+              </button>}
+            </div>
+            <div className="ai-controls">
+              <button className="primary" disabled={end} onClick={() => {
+                select(-1); show(-1); play(!playing);
+              }}>{playing ? "Ⅱ 暂停" : review ? "▶ 播放" : "▶ 自动玩"}</button>
+              <button disabled={end || playing} onClick={step}>单步</button>
+              <select aria-label="自动玩速度" value={delay} onChange={e => speed(+e.target.value)}>
+                <option value={3000}>慢速</option>
+                <option value={1500}>常速</option>
+                <option value={350}>快速</option>
+              </select>
+            </div>
+            <small className="ai-last">{N ? "上步 · " + describe(events[N-1]) : "无搜索 · 验证均分 287.30"}</small>
+            {end ? <p>本局终分 {total} · 可从操作记录复盘</p>
+              : !assist && !playing && !review ? <p>已隐藏推荐与落点提示</p>
+              : rolling ? <p>等待掷骰，骰面确定后显示推荐</p>
+              : <>
+                <div className="ai-row ai-label"><span>动作 · {ranking.length}</span><span>预计终分</span><span>差距</span></div>
+                <div className="ai-list" key={N}>
+                  {ranking.map((idx, rank) => {
+                    const score = game.estimates[idx];
+                    return <button key={idx} className={"ai-row" + (rank === 0 ? " top-pick" : "")}
+                      title={(review ? "复盘只读 · " : "点击执行 · ")+"行动后即时得分 " + previews[idx]}
+                      onMouseEnter={() => show(idx)} onMouseLeave={() => show(-1)}
+                      onClick={() => review ? play(false) : doAction(actions[idx])}>
+                      <span>{describe({action:actions[idx]})}</span>
+                      <b>{score.toFixed(1)}</b>
+                      <span>{rank === 0 ? "首选" : (game.estimates[ranking[0]]-score).toFixed(1)}</span>
+                    </button>
+                  })}
+                </div>
+              </>}
+          </section>
           <section className="card score">
             <div className="caption">
               <Trophy />
