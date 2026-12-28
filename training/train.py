@@ -109,15 +109,22 @@ def sync_device(device):
         torch.cuda.synchronize(device)
 
 
-def simulate(root, name, model, seed, games, eps, threads, mode, max_choice=None, *, zero_roll=False):
+def simulate(root, name, model, seed, games, eps, threads, mode, max_choice=None, *, zero_roll=False, one_roll=None, int16=False):
     prefix = root / name
     args = [str(EXE), str(model), str(prefix), str(seed), str(games), str(eps), str(threads), mode]
     if mode == "train-deviate":
         args.append(str(max_choice if max_choice is not None else 40))
-    if zero_roll:
+    if one_roll:
+        args.extend(["--one-roll", *map(str, one_roll)])
+    elif zero_roll:
         args.append("--zero-roll")
+    if int16:
+        args.append("--int16")
     meta = json.loads(subprocess.check_output(args))
+    assert meta.get("int16", False) == int16
     assert meta.get("zero_roll", False) == zero_roll
+    if one_roll:
+        assert meta["one_roll"] == list(one_roll)
     scores = np.fromfile(prefix.with_suffix(".scores"), "<u2").astype(float)
     assert len(scores) == games
     meta.update(mean=float(scores.mean()), command=args)
@@ -307,12 +314,15 @@ def build_config(args, device):
         gpu_name=torch.cuda.get_device_name(0) if device.type == "cuda" else None,
         threads=args.threads,
         train_threads=args.train_threads,
+        int16=args.int16,
         atol=ATOL,
         rtol=RTOL,
         val_seed=VAL_SEED,
         val_games=VAL_GAMES,
         replay_mix="60/25/15 with stage reset",
-        stages=STAGES,
+        stages=([dict(STAGES[-1], start=75, end=77, name="one_roll", games=4000,
+                      reset_replay=True, nodes=args.one_roll_nodes, search_seed=args.search_seed_base)]
+                if args.one_roll_from else STAGES),
     )
 
 
@@ -336,8 +346,37 @@ def main():
     parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--train-threads", type=int, default=4)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--int16", action="store_true", help="Use AVX2 INT16 NNUE for self-play and validation")
     parser.add_argument("--zero-roll", action="store_true", help="Use 0-roll after D0 and validate both policies")
+    parser.add_argument("--one-roll-from", type=Path, help="Branch from frozen zero-roll V74")
+    parser.add_argument("--one-roll-nodes", type=int, default=6000,
+                        help="Node threshold for V74 continuation self-play")
+    parser.add_argument("--search-seed-base", type=int, default=3000000000)
     args = parser.parse_args()
+    if not args.one_roll_from and (args.one_roll_nodes != 6000 or args.search_seed_base != 3000000000):
+        parser.error("Search parameters require --one-roll-from")
+    if args.one_roll_from and (args.one_roll_nodes <= 0 or args.search_seed_base < 0):
+        parser.error("Expected positive node threshold and nonnegative search seed base")
+    global BATCH
+    if args.one_roll_from:
+        args.zero_roll = True
+        BATCH = 1024
+        if not 75 <= args.until <= 77 or args.seed_base < 2000000000:
+            parser.error("5B requires --until 75..77 and --seed-base >= 2000000000")
+        if not args.resume:
+            source = args.one_roll_from
+            assert (source / "V74.bin").read_bytes() == Path("models/zero-roll-s101-V74.bin").read_bytes()
+            args.run.mkdir(parents=True, exist_ok=False)
+            for name in ("V74.bin", "V74.scores", "random.scores"):
+                shutil.copyfile(source / name, args.run / name)
+            ck = torch.load(source / "V74.pt", weights_only=True)
+            assert ck["gen"] == 74 and ck["config"]["zero_roll"]
+            assert args.train_seed == ck["config"]["train_seed"]
+            ck.update(best=-1., best_gen=-1)
+            torch.save(ck, args.run / "latest.pt")
+            config = build_config(args, torch.device(args.device))
+            (args.run / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+            args.resume = True
 
     if args.device == "cuda":
         assert torch.cuda.is_available(), "CUDA requested but not available"
@@ -355,6 +394,7 @@ def main():
     if args.resume:
         saved = json.loads((root / "config.json").read_text(encoding="utf-8"))
         config = build_config(args, device)
+        assert saved.get("int16", False) == args.int16, "inference precision mismatch"
         assert saved["stages"] == config["stages"], "stage schedule mismatch"
         assert saved.get("zero_roll", False) == args.zero_roll, "self-play policy mismatch"
         assert saved["train_seed"] == config["train_seed"], "train_seed mismatch"
@@ -427,6 +467,8 @@ def main():
             root, f"D{parent}", previous, base, st["games"], st["eps"],
             config["threads"], st["mode"], st.get("max_choice"),
             zero_roll=args.zero_roll and previous != "-",
+            int16=args.int16 and previous != "-",
+            one_roll=(st["nodes"], st["search_seed"] + gen * 1_000_000) if args.one_roll_from else None,
         )
 
         needed = list(range(max(replay_start, gen - 3), gen))
@@ -454,7 +496,7 @@ def main():
         path = root / f"V{gen}.bin"
         error = export_and_check(net, path, x_dev[n : n + BATCH], scale_dev)
         diag = activation_diagnostics(net, x_dev[n : n + BATCH], scale_dev)
-        scores, meta = simulate(root, f"V{gen}", path, VAL_SEED, VAL_GAMES, 0, config["threads"], "eval")
+        scores, meta = simulate(root, f"V{gen}", path, VAL_SEED, VAL_GAMES, 0, config["threads"], "eval", int16=args.int16)
 
         rounds = (np.array(meta["round_sum"], dtype=float) / np.array(meta["round_n"], dtype=float)).tolist()
         opening = float(rounds[0])
@@ -463,7 +505,7 @@ def main():
         extra = {}
         if args.zero_roll:
             zero, zero_meta = simulate(root, f"Z{gen}", path, VAL_SEED, VAL_GAMES, 0,
-                                       config["threads"], "eval", zero_roll=True)
+                                       config["threads"], "eval", zero_roll=True, int16=args.int16)
             extra["zero_roll"] = dict(distribution=distribution(zero), evaluation=zero_meta,
                                       paired=interval(zero - scores))
 

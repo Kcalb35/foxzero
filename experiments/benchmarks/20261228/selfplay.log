@@ -1,0 +1,5 @@
+{"area_sum":[3872,6921,4416,4228,4163,13152],"decisions":5602,"deviate_games":68,"deviate_recorded":1631,"deviate_score_sum":19284,"deviated_games":68,"epsilon_pct":50,"evaluations":194571491,"games":128,"greedy_games":60,"greedy_recorded":2584,"greedy_score_sum":17468,"int16":true,"max_choice":40,"max_depth":3,"mode":"train-deviate","one_roll":[50000,3200000000],"recorded":4215,"resource_sum":[472,458,753],"roll_ends":0,"round_n":[128,128,128,128,128,128],"round_sum":[37287.282135009766,37278.5241394043,37260.09092712402,37287.9482421875,37266.15548706055,37159.3151550293],"rules":"solo/v1","seconds":3.4482187,"seed":2200000000,"threads":8,"zero_roll":true}
+
+
+wall_s=3.546517
+games_s=36.091744

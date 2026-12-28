@@ -52,10 +52,12 @@ impl Batch {
         epsilon: u32,
         mode: Mode,
         zero_roll: bool,
+        one: Option<(usize, u64)>,
     ) {
         let mut search = zero_roll
             .then(|| Search::new(model.expect("0-roll requires weights"), Policy::ZeroRoll));
         let mut streams = GameStreams::new(seed);
+        let mut search_rng = one.map(|(_, k)| foxzero::rng::FastRng::seed_from_u64(k));
         let env = streams.env.next_u64();
         let mut s = Solo.initial();
         let mut samples = Vec::new();
@@ -134,7 +136,17 @@ impl Batch {
                 })
             };
             if let Some(tree) = &mut search {
-                let d = tree.decide(&s).unwrap();
+                let d = if let Some((nodes, _)) = one.filter(|_| actions.len() > 1) {
+                    tree.one_roll(
+                        &s,
+                        foxzero::search::Budget::Nodes(nodes),
+                        search_rng.as_mut().unwrap().next_u64(),
+                    )
+                    .unwrap()
+                    .decision
+                } else {
+                    tree.decide(&s).unwrap()
+                };
                 choice = d.best;
                 best = d.candidates[choice].1;
                 self.evaluations += d.stats.evaluations;
@@ -216,14 +228,22 @@ impl Batch {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    let model = (args[1] != "-").then(|| Model::load(&args[1]));
+    let int16 = args.iter().any(|s| s == "--int16");
+    let model = (args[1] != "-").then(|| {
+        let m = Model::load(&args[1]);
+        if int16 {
+            m.into_int16().expect("INT16 unavailable")
+        } else {
+            m
+        }
+    });
     if args[2] == "trace" {
         let seed = args[3].parse().unwrap();
         let mut b = Batch {
             trace: Some(vec![]),
             ..Default::default()
         };
-        b.game(seed, model.as_ref(), 0, Mode::Eval, false);
+        b.game(seed, model.as_ref(), 0, Mode::Eval, false, None);
         let out = File::create_new(&args[4]).unwrap();
         serde_json::to_writer(
             out,
@@ -240,7 +260,7 @@ fn main() {
             ..Default::default()
         };
         for seed in 9000000..9000100 {
-            b.game(seed, model.as_ref(), 0, Mode::Eval, false);
+            b.game(seed, model.as_ref(), 0, Mode::Eval, false, None);
         }
         std::fs::write(&args[3], b.probes.unwrap()).unwrap();
         return;
@@ -255,7 +275,13 @@ fn main() {
         }
         return;
     }
-    let zero_roll = args.last().is_some_and(|s| s == "--zero-roll");
+    let one = args.iter().position(|s| s == "--one-roll").map(|i| {
+        (
+            args[i + 1].parse::<usize>().unwrap(),
+            args[i + 2].parse::<u64>().unwrap(),
+        )
+    });
+    let zero_roll = one.is_some() || args.iter().any(|s| s == "--zero-roll");
     let prefix = &args[2];
     let base: u64 = args[3].parse().unwrap();
     let games: usize = args[4].parse().unwrap();
@@ -267,7 +293,7 @@ fn main() {
         "train-deviate" => {
             let max_choice: u32 = args
                 .get(8)
-                .filter(|s| *s != "--zero-roll")
+                .filter(|s| !s.starts_with("--"))
                 .map(|s| s.parse().unwrap())
                 .unwrap_or(40);
             assert!(max_choice > 0);
@@ -290,7 +316,14 @@ fn main() {
                 scope.spawn(move || {
                     let mut batch = Batch::default();
                     for i in games * t / threads..games * (t + 1) / threads {
-                        batch.game(base + i as u64, net, epsilon, mode, zero_roll);
+                        batch.game(
+                            base + i as u64,
+                            net,
+                            epsilon,
+                            mode,
+                            zero_roll,
+                            one.map(|(n, k)| (n, k + i as u64)),
+                        );
                     }
                     batch
                 })
@@ -332,7 +365,7 @@ fn main() {
     scores.flush().unwrap();
     let mut output = serde_json::json!({
         "rules":Solo::RULES,"seed":base,"games":games,"epsilon_pct":epsilon,
-        "threads":threads,"mode":args[7],"zero_roll":zero_roll,"roll_ends":roll_ends,"max_depth":depth,
+        "threads":threads,"mode":args[7],"zero_roll":zero_roll,"one_roll":one,"int16":int16,"roll_ends":roll_ends,"max_depth":depth,
         "decisions":decisions,"recorded":stats.recorded,"evaluations":evaluations,
         "seconds":start.elapsed().as_secs_f64(),
         "round_sum":stats.round_sum,"round_n":stats.round_n,

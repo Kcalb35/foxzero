@@ -1,0 +1,1 @@
+mode=mcts budget=5ms horizon=1 c=15 games=32 wall_s=7.100335

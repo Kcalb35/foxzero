@@ -69,6 +69,11 @@ impl Track {
     pub const EMPTY: Self = Self(0);
 
     #[inline]
+    pub(crate) fn raw(self) -> u64 {
+        self.0
+    }
+
+    #[inline]
     pub fn len(self) -> usize {
         (self.0 >> 44) as usize
     }
@@ -547,7 +552,7 @@ impl<'a> IntoIterator for &'a ActionList {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     pub round: u8,
     pub passive: bool,
@@ -566,6 +571,130 @@ pub struct State {
     pub green: u8,
     pub orange: Track,
     pub purple: Track,
+}
+
+// Feed fixed-size groups to the hasher instead of mixing each byte separately.
+// No struct padding or native layout participates in the key.
+impl std::hash::Hash for State {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        let [a, b, c, d, e, f] = self.dice;
+        h.write_u64(u64::from_le_bytes([a, b, c, d, e, f, self.pool, self.tray]));
+        h.write_u64(u64::from_le_bytes([
+            self.round,
+            self.passive as u8,
+            self.phase as u8,
+            self.attempts,
+            self.used,
+            self.rerolls,
+            self.extras,
+            self.green,
+        ]));
+        h.write_u64(self.orange.0);
+        h.write_u64(self.purple.0);
+        h.write_u32(self.yellow as u32 | ((self.blue as u32) << 16));
+        h.write_u8(self.pending.len);
+        if !self.pending.is_empty() {
+            h.write(&self.pending.items);
+        }
+    }
+}
+
+impl State {
+    /// Only for a settled, nonterminal roll boundary. Packs both 48-bit tracks,
+    /// color boards, masked visible dice nibbles, masks, and counters into 24 bytes.
+    /// Bit 63 of word 2 is always set as a non-zero occupied sentinel.
+    #[inline]
+    pub(crate) fn estimate_key(&self) -> [u64; 3] {
+        debug_assert!(
+            self.pending.is_empty()
+                && self.phase == Phase::Roll
+                && self.pool < 64
+                && self.tray < 64
+                && self.used < 64
+                && self.round < 8
+                && self.attempts < 4
+                && self.blue < 2048
+                && self.green < 16
+                && self.rerolls < 32
+                && self.extras < 32
+        );
+        const NIBBLE_MASKS: [u64; 64] = {
+            let mut table = [0u64; 64];
+            let mut i = 0;
+            while i < 64 {
+                let mut j = 0;
+                while j < 6 {
+                    if i & (1 << j) == 0 {
+                        table[i] |= 0xfu64 << (4 * j);
+                    }
+                    j += 1;
+                }
+                i += 1;
+            }
+            table
+        };
+        let d = self.dice;
+        let packed_dice = (d[0] as u64)
+            | ((d[1] as u64) << 4)
+            | ((d[2] as u64) << 8)
+            | ((d[3] as u64) << 12)
+            | ((d[4] as u64) << 16)
+            | ((d[5] as u64) << 20);
+        let w0 = self.orange.0 | ((self.yellow as u64) << 48);
+        let w1 = self.purple.0
+            | ((self.blue as u64) << 48)
+            | ((self.green as u64) << 59)
+            | ((self.passive as u64) << 63);
+        let w2 = (packed_dice & NIBBLE_MASKS[self.pool as usize])
+            | ((self.pool as u64) << 24)
+            | ((self.tray as u64) << 30)
+            | ((self.used as u64) << 36)
+            | ((self.round as u64) << 42)
+            | ((self.attempts as u64) << 45)
+            | ((self.rerolls as u64) << 47)
+            | ((self.extras as u64) << 52)
+            | (1u64 << 63);
+        [w0, w1, w2]
+    }
+
+    /// Canonical 32-byte key for interior transposition-table entries when `pending.len <= 6`.
+    /// Bit 63 of word 3 is always set as a non-zero sentinel.
+    #[inline]
+    pub(crate) fn interior_key(&self) -> Option<[u64; 4]> {
+        let plen = self.pending.len as usize;
+        if plen > 6 || self.rerolls >= 32 || self.extras >= 32 {
+            return None;
+        }
+        debug_assert!(
+            self.pool < 64
+                && self.tray < 64
+                && self.used < 64
+                && self.round < 8
+                && self.attempts < 4
+                && self.blue < 2048
+                && self.green < 16
+        );
+        let [a, b, c, d, e, f] = self.dice;
+        let w0 = self.orange.0 | ((self.yellow as u64) << 48);
+        let w1 = self.purple.0
+            | ((self.blue as u64) << 48)
+            | ((self.green as u64) << 59)
+            | ((self.passive as u64) << 63);
+        let w2 = u64::from_le_bytes([a, b, c, d, e, f, self.pool, self.tray]);
+        let mut w3 = (self.round as u64)
+            | ((self.phase as u64) << 3)
+            | ((self.attempts as u64) << 5)
+            | ((plen as u64) << 7)
+            | ((self.used as u64) << 10)
+            | ((self.rerolls as u64) << 16)
+            | ((self.extras as u64) << 21)
+            | (1u64 << 63);
+        for i in 0..plen {
+            w3 |= (self.pending.items[i] as u64) << (26 + 6 * i);
+        }
+        Some([w0, w1, w2, w3])
+    }
 }
 
 /// Delta record for exact in-place undo of a single state transition (including chains and settle).

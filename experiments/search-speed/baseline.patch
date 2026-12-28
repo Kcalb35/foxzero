@@ -1,0 +1,354 @@
+--- a/src/solo.rs
++++ b/src/solo.rs
+@@ -547,7 +547,7 @@
+     }
+ }
+ 
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+ pub struct State {
+     pub round: u8,
+     pub passive: bool,
+@@ -566,77 +566,6 @@
+     pub green: u8,
+     pub orange: Track,
+     pub purple: Track,
+-}
+-
+-// Feed fixed-size groups to the hasher instead of mixing each byte separately.
+-// No struct padding or native layout participates in the key.
+-impl std::hash::Hash for State {
+-    #[inline]
+-    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+-        let [a, b, c, d, e, f] = self.dice;
+-        h.write_u64(u64::from_le_bytes([a, b, c, d, e, f, self.pool, self.tray]));
+-        h.write_u64(u64::from_le_bytes([
+-            self.round,
+-            self.passive as u8,
+-            self.phase as u8,
+-            self.attempts,
+-            self.used,
+-            self.rerolls,
+-            self.extras,
+-            self.green,
+-        ]));
+-        h.write_u64(self.orange.0);
+-        h.write_u64(self.purple.0);
+-        h.write_u32(self.yellow as u32 | ((self.blue as u32) << 16));
+-        h.write_u8(self.pending.len);
+-        if !self.pending.is_empty() {
+-            h.write(&self.pending.items);
+-        }
+-    }
+-}
+-
+-impl State {
+-    /// Only for a settled, nonterminal roll boundary. Each track occupies
+-    /// 48 bits. The remaining 16 bits hold one color board. As in a0::encode,
+-    /// a face is hidden exactly when its die is in the pool.
+-    #[inline]
+-    pub(crate) fn estimate_key(&self) -> [u64; 4] {
+-        debug_assert!(self.pending.is_empty() && self.phase == Phase::Roll && self.pool < 64);
+-        let [a, b, c, d, e, f] = self.dice;
+-        let faces = u64::from_le_bytes([a, b, c, d, e, f, 0, 0]);
+-        const MASKS: [u64; 64] = {
+-            let mut table = [0; 64];
+-            let mut i = 0;
+-            while i < 64 {
+-                let mut j = 0;
+-                while j < 6 {
+-                    if i & (1 << j) == 0 {
+-                        table[i] |= 255 << (8 * j);
+-                    }
+-                    j += 1;
+-                }
+-                i += 1;
+-            }
+-            table
+-        };
+-        [
+-            self.orange.0 | ((self.yellow as u64) << 48),
+-            self.purple.0 | ((self.blue as u64) << 48),
+-            (faces & MASKS[self.pool as usize])
+-                | ((self.pool as u64) << 48)
+-                | ((self.tray as u64) << 56),
+-            u64::from_le_bytes([
+-                self.round,
+-                self.passive as u8,
+-                self.attempts,
+-                self.used,
+-                self.rerolls,
+-                self.extras,
+-                self.green,
+-                0,
+-            ]),
+-        ]
+-    }
+ }
+ 
+ /// Delta record for exact in-place undo of a single state transition (including chains and settle).
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -16,7 +16,6 @@
+ #[derive(Default, Debug, PartialEq)]
+ pub struct Stats {
+     pub nodes: usize,
+-    /// Nonterminal score requests before the cross-roll cache, including repeated leaves.
+     pub evaluations: usize,
+     pub hits: usize,
+     pub depth: usize,
+@@ -37,14 +36,11 @@
+     policy: Policy,
+     // Only engine-generated states; collisions still require full State equality.
+     cache: FxHashMap<State, f32>,
+-    // Settled leaves require no recursion and can use a single entry lookup.
+-    boundary_scores: FxHashMap<[u64; 4], f32>,
+     accumulator: crate::a0::Accumulator,
+     // Pure estimates for this immutable model only. Never cache decisions or random samples.
+-    estimates: Vec<Option<([u64; 4], f32)>>,
++    estimates: Vec<Option<(State, f32)>>,
+     reuse_estimates: bool,
+     estimate_hits: usize,
+-    simulated: bool,
+     deadline: Option<std::time::Instant>,
+     stats: Stats,
+ }
+@@ -56,19 +52,16 @@
+             policy,
+             deadline: None,
+             cache: FxHashMap::default(),
+-            boundary_scores: Default::default(),
+             accumulator: Default::default(),
+             estimates: Vec::new(),
+             reuse_estimates: true,
+             estimate_hits: 0,
+-            simulated: false,
+             stats: Stats::default(),
+         }
+     }
+ 
+     pub fn reset(&mut self) {
+         self.cache.clear();
+-        self.boundary_scores.clear();
+     }
+ 
+     /// Disable for comparisons. Standalone 0-roll never allocates this table.
+@@ -86,7 +79,15 @@
+                 .model
+                 .cached_score(&crate::a0::encode(s)?, &mut self.accumulator));
+         }
+-        let key = s.estimate_key();
++        let mut key = *s;
++        // Exactly the same hidden dice as a0::encode. Verify the full key on collisions.
++        if key.phase == Phase::Roll {
++            for i in 0..6 {
++                if key.pool & (1 << i) != 0 {
++                    key.dice[i] = 0;
++                }
++            }
++        }
+         let mut h = rustc_hash::FxHasher::default();
+         key.hash(&mut h);
+         let index = (h.finish() as usize) & (self.estimates.len() - 1);
+@@ -114,33 +115,6 @@
+             return Err("deadline");
+         }
+         self.stats.depth = self.stats.depth.max(depth);
+-        // Simulated trees are dropped after one throw. Only the score cache
+-        // spans throws. A boundary never has children, so skipping this TT
+-        // lookup cannot affect the node budget, traversal, or tie breaking.
+-        let boundary = s.phase == Phase::Roll && s.pending.is_empty();
+-        if self.simulated && boundary {
+-            self.stats.evaluations += 1;
+-            return self.estimate(&s);
+-        }
+-        if self.policy == Policy::ZeroRoll && boundary && self.estimates.is_empty() {
+-            if self.boundary_scores.capacity() == 0 {
+-                self.boundary_scores.reserve(512);
+-            }
+-            return match self.boundary_scores.entry(s.estimate_key()) {
+-                std::collections::hash_map::Entry::Occupied(e) => {
+-                    self.stats.hits += 1;
+-                    Ok(*e.get())
+-                }
+-                std::collections::hash_map::Entry::Vacant(e) => {
+-                    self.stats.evaluations += 1;
+-                    let v = self
+-                        .model
+-                        .cached_score(&crate::a0::encode(&s)?, &mut self.accumulator);
+-                    e.insert(v);
+-                    Ok(v)
+-                }
+-            };
+-        }
+         if self.policy == Policy::ZeroRoll
+             && let Some(&v) = self.cache.get(&s)
+         {
+@@ -148,7 +122,10 @@
+             return Ok(v);
+         }
+         // A pending reward takes precedence even if the next phase is Roll.
+-        let v = if self.policy == Policy::Greedy || s.phase == Phase::End || boundary {
++        let v = if self.policy == Policy::Greedy
++            || s.phase == Phase::End
++            || (s.phase == Phase::Roll && s.pending.is_empty())
++        {
+             self.stats.evaluations += usize::from(s.phase != Phase::End);
+             if s.phase == Phase::End {
+                 self.model.afterstate(&s)?
+@@ -170,24 +147,6 @@
+             self.cache.insert(s, v);
+         }
+         Ok(v)
+-    }
+-
+-    // No candidate vector escapes a simulated throw. Keep the same strict
+-    // comparison and iteration order as decide, including ties.
+-    fn best_value(&mut self, s: &State) -> Result<f32, &'static str> {
+-        self.stats = Stats::default();
+-        let list = s.action_list();
+-        if list.is_empty() {
+-            return Err("expected a decision state");
+-        }
+-        let mut high = f32::NEG_INFINITY;
+-        for &a in list.as_slice() {
+-            let v = self.value(*s, a, 1)?;
+-            if v > high {
+-                high = v;
+-            }
+-        }
+-        Ok(high)
+     }
+ 
+     /// Evaluate all choices in engine order, keeping the first on ties.
+@@ -245,57 +204,6 @@
+             .into_iter()
+             .map(|a| exhaustive(&Solo.advance(s, &Event::Action(a)).unwrap(), net))
+             .fold(f32::NEG_INFINITY, f32::max)
+-    }
+-
+-    #[test]
+-    fn boundary_key_tracks_visible_dice_and_full_board() {
+-        let mut s = Solo.initial();
+-        s.phase = Phase::Roll;
+-        s.pending = Default::default();
+-        s.dice = [1, 2, 3, 4, 5, 6];
+-        for pool in 0..64 {
+-            s.pool = pool;
+-            for d in 0..6 {
+-                let mut other = s;
+-                other.dice[d] = other.dice[d] % 6 + 1;
+-                assert_eq!(
+-                    s.estimate_key() == other.estimate_key(),
+-                    crate::a0::encode(&s).unwrap() == crate::a0::encode(&other).unwrap()
+-                );
+-            }
+-        }
+-        for _ in 0..11 {
+-            s.orange.push(6);
+-            s.purple.push(5);
+-        }
+-        let mut other = s;
+-        other.yellow ^= 1 << 15;
+-        assert_ne!(s.estimate_key(), other.estimate_key());
+-        other = s;
+-        other.blue ^= 1 << 10;
+-        assert_ne!(s.estimate_key(), other.estimate_key());
+-    }
+-
+-    #[test]
+-    fn simulated_max_matches_all_candidates_even_with_score_collisions() {
+-        let model = Model::from_bytes(include_bytes!("../../models/zero-roll-s101-V74.bin"));
+-        let mut leaf = Search::new(&model, Policy::ZeroRoll);
+-        leaf.simulated = true;
+-        leaf.estimates.resize(1, None);
+-        for seed in 0..8 {
+-            for step in random_game(seed).steps {
+-                let s = step.after;
+-                if s.action_list().is_empty() {
+-                    continue;
+-                }
+-                leaf.reset();
+-                let high = leaf.best_value(&s).unwrap();
+-                let d = decide(&s, &model, Policy::ZeroRoll).unwrap();
+-                assert_eq!(high.to_bits(), d.candidates[d.best].1.to_bits());
+-                assert_eq!(leaf.stats.nodes, d.stats.nodes);
+-                assert_eq!(leaf.stats.depth, d.stats.depth);
+-            }
+-        }
+     }
+ 
+     #[test]
+@@ -308,13 +216,13 @@
+         for step in random_game(42).steps {
+             if matches!(step.event, Event::Chance(_)) {
+                 search.reset();
+-                assert!(search.cache.is_empty() && search.boundary_scores.is_empty());
++                assert!(search.cache.is_empty());
+             }
+             let s = step.after;
+             if s.action_list().is_empty() {
+                 continue;
+             }
+-            let warm = !search.cache.is_empty() || !search.boundary_scores.is_empty();
++            let warm = !search.cache.is_empty();
+             let actual = search.decide(&s).unwrap();
+             let expected = decide(&s, &net, Policy::ZeroRoll).unwrap();
+             assert_eq!(actual.candidates, expected.candidates);
+--- a/src/one_roll.rs
++++ b/src/one_roll.rs
+@@ -105,14 +105,18 @@
+                         continue;
+                     }
+                     self.leaf.reset();
+-                    let result = self.leaf.best_value(&child);
++                    let result = self.leaf.decide(&child);
+                     self.throws += 1;
+-                    let st = &self.leaf.stats;
++                    let st = match &result {
++                        Ok(d) => &d.stats,
++                        Err(_) => &self.leaf.stats,
++                    };
+                     self.stats.nodes += st.nodes;
+                     self.stats.hits += st.hits;
+                     self.stats.evaluations += st.evaluations;
+                     self.stats.depth = self.stats.depth.max(depth + st.depth);
+-                    m.sum += result? as f64;
++                    let d = result?;
++                    m.sum += d.candidates[d.best].1 as f64;
+                     m.count += 1;
+                 }
+                 m.exact = enumerate;
+@@ -156,7 +160,6 @@
+         };
+         let mut leaf = Search::new(self.model, Policy::ZeroRoll);
+         leaf.deadline = deadline;
+-        leaf.simulated = true;
+         leaf.estimates = std::mem::take(&mut self.estimates);
+         let mut b = Batch {
+             leaf,
+--- a/src/nnue.rs
++++ b/src/nnue.rs
+@@ -110,16 +110,13 @@
+             }
+             c.x = *x;
+             let mut b = self.b;
+-            // Contiguous ReLU lets LLVM vectorize ahead of the dot products.
+-            // The construction-time bound includes bias; adding zero pairs
+-            // is exact and avoids one unpredictable branch per pair.
+-            let mut active = [0i16; 128];
+-            for j in 0..128 {
+-                active[j] = c.a[j].wrapping_add(self.bias[j]).max(0);
+-            }
+             for i in (0..128).step_by(2) {
+-                let pair = active[i] as i32 | ((active[i + 1] as i32) << 16);
+-
++                let lo = (c.a[i] + self.bias[i]).max(0) as i32;
++                let hi = (c.a[i + 1] + self.bias[i + 1]).max(0) as i32;
++                let pair = lo | (hi << 16);
++                if pair == 0 {
++                    continue;
++                }
+                 let v = _mm256_set1_epi32(pair);
+                 for j in (0..32).step_by(8) {
+                     let p = b.as_mut_ptr().add(j).cast();
