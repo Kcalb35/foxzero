@@ -1,42 +1,61 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use foxzero::{
-    search::{Policy, Search},
+    reach::{Decision, Net, Planner, Tree, INTERACTIVE, PREMIUM, SESSION_SEED},
+    rng::FastRng,
     solo::{Action, Solo, State, Throw},
     Engine, Event,
 };
 use serde_json::{json, Value};
 type Move = Event<Action, Throw>;
-static MODEL: std::sync::LazyLock<foxzero::a0::Model> = std::sync::LazyLock::new(|| {
-    foxzero::a0::Model::from_bytes(include_bytes!("../../../models/zero-roll-s101-V74.bin"))
-});
+static MODEL: std::sync::LazyLock<Net> =
+    std::sync::LazyLock::new(|| Net::from_bytes(include_bytes!("../../../models/reach-280.bin")));
 
-// Reuse only for an uninterrupted sequence of actions on the same throw.
 struct Analysis {
     events: Vec<Move>,
-    tree: Search<'static>,
+    planner: Planner<'static>,
+    prepared: bool,
 }
 
 impl Analysis {
-    fn estimates(&mut self, s: &State, events: &[Move]) -> Result<Vec<f32>, String> {
+    fn decide(
+        &mut self,
+        s: &State,
+        events: &[Move],
+        first: Option<State>,
+        key: u64,
+    ) -> Option<Decision> {
         if !matches!(events.strip_prefix(self.events.as_slice()),
             Some(rest) if rest.iter().all(|e| matches!(e, Event::Action(_))))
         {
-            self.tree.reset();
+            self.planner.reset();
+            self.prepared = false;
         }
         self.events.clear();
         self.events.extend_from_slice(events);
-        if s.action_list().is_empty() {
-            return Ok(Vec::new());
+        match s.action_list().len() {
+            0 => return None,
+            // Interactive play exposes forced fills. They must not consume
+            // the search that belongs to the first real choice on this roll.
+            1 => return Some(Tree::new(&MODEL, PREMIUM).decide(s)),
+            _ => (),
         }
-        let d = self.tree.decide(s)?;
-        Ok(d.candidates.into_iter().map(|(_, v)| v).collect())
+        if !self.prepared {
+            // Reconstruct the same shortlist after loading or undoing to
+            // the middle of a chain. Replay never supplies a future throw.
+            if let Some(root) = first.filter(|r| r != s) {
+                self.planner.decide(&root, key);
+            }
+            self.prepared = true;
+        }
+        Some(self.planner.decide(s, key))
     }
 }
 
 thread_local! {
     static ANALYSIS: std::cell::RefCell<Analysis> = std::cell::RefCell::new(Analysis {
         events: Vec::new(),
-        tree: Search::new(&MODEL, Policy::ZeroRoll),
+        planner: Planner::new(&MODEL, PREMIUM, INTERACTIVE),
+        prepared:false,
     });
 }
 
@@ -84,6 +103,9 @@ fn play(mut events: Vec<Move>, roll: bool) -> Result<Value, String> {
     let mut history = vec![];
     let mut regular = vec![];
     let mut spent = [0, 0];
+    let mut random = FastRng::seed_from_u64(SESSION_SEED);
+    let mut key = 0;
+    let mut first = None;
     for (i, e) in events.iter().enumerate() {
         match e {
             Event::Action(Action::RollAgain) => spent[0] += 1,
@@ -95,21 +117,54 @@ fn play(mut events: Vec<Move>, roll: bool) -> Result<Value, String> {
         }
         history.push((s.round, s.passive));
         s = Solo.interactive(&s, e)?;
+        if matches!(e, Event::Chance(_)) {
+            first = None;
+            key = random.next_u64();
+        }
+        if first.is_none() && s.action_list().len() > 1 {
+            first = Some(s);
+        }
     }
     if roll {
         let e = Event::Chance(s.sample(&mut rand::rng()).ok_or("cannot roll")?);
         history.push((s.round, s.passive));
         s = Solo.interactive(&s, &e)?;
         events.push(e);
+        first = None;
+        key = random.next_u64();
     }
     let mut previews = vec![];
-    let estimates = ANALYSIS.with_borrow_mut(|analysis| analysis.estimates(&s, &events))?;
+    let decision = ANALYSIS.with_borrow_mut(|analysis| analysis.decide(&s, &events, first, key));
+    let mut estimates = vec![];
+    let mut probabilities = vec![];
+    let mut ranking = vec![];
+    let mut refined = vec![];
+    if let Some(d) = decision {
+        for (i, (_, v)) in d.candidates.iter().enumerate() {
+            estimates.push(v.score);
+            probabilities.push(v.win);
+            ranking.push(i);
+            refined.push(d.refined & (1 << i) != 0);
+        }
+        ranking.sort_by(|&a, &b| {
+            (b == d.best)
+                .cmp(&(a == d.best))
+                .then_with(|| refined[b].cmp(&refined[a]))
+                .then_with(|| {
+                    d.candidates[b]
+                        .1
+                        .utility(PREMIUM)
+                        .total_cmp(&d.candidates[a].1.utility(PREMIUM))
+                })
+        });
+    }
     for a in s.actions() {
         let next = Solo.interactive(&s, &Event::Action(a))?;
         previews.push(next.scores().iter().sum::<i32>());
     }
     Ok(
-        json!({"regular":regular,"spent":spent,"s":snapshot(&s),"events":events,"history":history,"previews":previews,"estimates":estimates}),
+        json!({"regular":regular,"spent":spent,"s":snapshot(&s),"events":events,"history":history,"previews":previews,"estimates":estimates,
+        "probabilities":probabilities,"ranking":ranking,"refined":refined}),
     )
 }
 fn main() {
@@ -124,16 +179,30 @@ mod tests {
     #[test]
     fn autoplay_to_end() {
         for seed in 0..10 {
-            let mut rng = foxzero::rng::FastRng::seed_from_u64(seed);
+            let mut rng = FastRng::seed_from_u64(seed);
+            let mut random = FastRng::seed_from_u64(SESSION_SEED);
+            let mut key = 0;
+            let mut planner = Planner::new(&MODEL, PREMIUM, INTERACTIVE);
             let mut state = Solo.initial();
             let mut events = vec![];
             while Solo.final_score(&state).is_none() {
                 let view = play(events.clone(), false).unwrap();
                 let event = if let Some(t) = state.sample_fast(&mut rng) {
+                    key = random.next_u64();
+                    planner.reset();
                     Event::Chance(t)
                 } else {
-                    let d = foxzero::search::decide(&state, &MODEL, Policy::ZeroRoll).unwrap();
-                    let values: Vec<_> = d.candidates.iter().map(|(_, v)| *v).collect();
+                    let d = if state.action_list().len() == 1 {
+                        Tree::new(&MODEL, PREMIUM).decide(&state)
+                    } else {
+                        planner.decide(&state, key)
+                    };
+                    assert_eq!(view["ranking"][0], json!(d.best));
+                    assert_eq!(
+                        view["probabilities"],
+                        json!(d.candidates.iter().map(|(_, v)| v.win).collect::<Vec<_>>())
+                    );
+                    let values: Vec<_> = d.candidates.iter().map(|(_, v)| v.score).collect();
                     assert_eq!(view["estimates"], json!(values));
                     assert_eq!(
                         view["s"]["actions"],

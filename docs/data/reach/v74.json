@@ -1,0 +1,1 @@
+{"decisions":110852,"depth":12,"eval":8824995,"hits":9455978,"mean_ns":128002.46364522066,"nodes":22225499,"opening_mse":736.226687281226,"p50_95_99_max_ns":[6900,351200,1616400,74309700],"policy":"ZeroRoll","reuse":true,"seconds":3.4548733}

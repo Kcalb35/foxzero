@@ -588,7 +588,7 @@ aside .total { font-size: 36px; margin: 2px 0 6px; }
 .ai-controls select { color: inherit; border: none; background: #eff3f4; border-radius: 7px; }
 .ai-last, .assistant p, .ai-label { color: #596f7a; font-size: 12px; }
 .ai-last { min-height: 34px; border-bottom: 1px solid #edf0ef; }
-.ai-row { width: 100%; display: grid; grid-template-columns: 1fr 50px 35px; gap: 3px; text-align: right; font-variant-numeric: tabular-nums; }
+.ai-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 50px 52px; gap: 3px; text-align: right; font-variant-numeric: tabular-nums; }
 .ai-row span:first-child { text-align: left; overflow-wrap: anywhere; }
 .ai-label { padding: 0 6px; }
 .ai-list { overflow-y: auto; min-height: 0; }

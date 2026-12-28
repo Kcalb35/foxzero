@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Deref;
 
 const ALL: u8 = 63;
-const Y: [u8; 16] = [3, 6, 5, 0, 2, 1, 0, 5, 1, 0, 2, 4, 0, 3, 4, 6];
+pub(crate) const Y: [u8; 16] = [3, 6, 5, 0, 2, 1, 0, 5, 1, 0, 2, 4, 0, 3, 4, 6];
 const YELLOW_MASK: [u16; 7] = [
     0,
     (1 << 5) | (1 << 8),   // 1
@@ -18,7 +18,7 @@ const YELLOW_MASK: [u16; 7] = [
     (1 << 2) | (1 << 7),   // 5
     (1 << 1) | (1 << 15),  // 6
 ];
-const GREEN: [u8; 11] = [1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 6];
+pub(crate) const GREEN: [u8; 11] = [1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 6];
 const TRACK_DATA_MASK: u64 = (1u64 << 44) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -783,7 +783,7 @@ fn push_reward(buf: &mut [Bonus; 2], count: &mut usize, b: Bonus) {
     *count += 1;
 }
 
-fn mark_rewards(s: &State, m: Mark, buf: &mut [Bonus; 2]) -> usize {
+pub(crate) fn mark_rewards(s: &State, m: Mark, buf: &mut [Bonus; 2]) -> usize {
     let mut count = 0;
     match m {
         Yellow(i) => {

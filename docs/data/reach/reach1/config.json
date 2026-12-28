@@ -1,0 +1,32 @@
+{
+  "device": "cuda",
+  "threads": 10,
+  "batch": 4096,
+  "games": 20000,
+  "seed": 719,
+  "base": 12000000000,
+  "val_seed": 14000000000,
+  "val_games": 2500,
+  "exe": "engine/target/release/examples/reach.exe",
+  "torch": "2.16.0+cu132",
+  "cuda": "13.2",
+  "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+  "features": "REACH001",
+  "rules": "solo/v1",
+  "data": "boundary-u8-score16-seed64-v1",
+  "levels": [
+    170,
+    220,
+    260,
+    280,
+    290,
+    300,
+    310
+  ],
+  "command": [
+    "training/reach.py",
+    "runs/reach1",
+    "--until",
+    "1"
+  ]
+}

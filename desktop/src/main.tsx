@@ -36,6 +36,9 @@ type Game = {
   history: [number, boolean][];
   previews: number[];
   estimates: number[];
+  probabilities: number[];
+  ranking: number[];
+  refined: boolean[];
   s: {
     round: number;
     passive: boolean;
@@ -159,8 +162,7 @@ function App() {
       void run([]);
     }
   }, []);
-  const ranking = game ? range(game.estimates.length).sort((a,b) =>
-    game.estimates[b] - game.estimates[a]) : [];
+  const ranking = game?.ranking ?? [];
   function step() {
     if (!game || game.s.phase === "End") return;
     if (ranking.length === 0) void run(game.events, true);
@@ -489,7 +491,7 @@ function App() {
         <aside>
           <section className="card assistant">
             <div className="ai-head">
-              <strong>V74 · 0-Roll</strong>
+              <strong>AI · 优先过 280 分</strong>
               <button aria-pressed={assist} disabled={playing} onClick={() => hints(!assist)}>
                 {assist || playing ? "提示开" : "提示关"}
               </button>
@@ -505,22 +507,27 @@ function App() {
                 <option value={350}>快速</option>
               </select>
             </div>
-            <small className="ai-last">{N ? "上步 · " + describe(events[N-1]) : "AI 会推演至下次掷骰或终局"}</small>
-            {end ? <p>本局终分 {total} · 可从操作记录复盘</p>
+            <small className="ai-last">{N ? "上步 · " + describe(events[N-1]) : "优先提高过线概率，兼顾终分"}</small>
+            {end ? <p>本局终分 {total} · {total > 280 ? "已过线" : "未过线"}</p>
               : !assist && !playing ? <p>已隐藏推荐与落点提示</p>
               : rolling ? <p>等待掷骰，骰面确定后显示推荐</p>
               : <>
-                <div className="ai-row ai-label"><span>动作 · {ranking.length}</span><span>预计终分</span><span>差距</span></div>
+                <div className="ai-row ai-label"><span>动作 · {ranking.length}</span><span>预计终分</span><span title="终分至少 281 分的估计概率">过线率</span></div>
                 <div className="ai-list" key={N}>
                   {ranking.map((idx, rank) => {
                     const score = game.estimates[idx];
+                    const pct = game.probabilities[idx] * 100;
+                    const probability = pct > 99.9 && pct < 100 ? ">99.9%" :
+                      pct > 0 && pct < 0.1 ? "<0.1%" : pct.toFixed(1) + "%";
+                    const method = game.refined[idx] ? "已模拟后续掷骰" : s.round === 6 && s.passive ? "终局计分" : "网络估计";
                     return <button key={idx} className={"ai-row" + (rank === 0 ? " top-pick" : "")}
-                      title={"点击执行 · 行动后即时得分 " + previews[idx]}
+                      title={method + " · 行动后即时得分 " + previews[idx] +
+                        " · 与首选预计终分之差 " + (score-game.estimates[ranking[0]]).toFixed(1)}
                       onMouseEnter={() => show(idx)} onMouseLeave={() => show(-1)}
                       onClick={() => doAction(actions[idx])}>
-                      <span>{describe({action:actions[idx]})}</span>
+                      <span>{rank === 0 && <span aria-label="首选">★ </span>}{describe({action:actions[idx]})}</span>
                       <b>{score.toFixed(1)}</b>
-                      <span>{rank === 0 ? "首选" : (game.estimates[ranking[0]]-score).toFixed(1)}</span>
+                      <span>{probability}</span>
                     </button>
                   })}
                 </div>
@@ -569,6 +576,7 @@ function App() {
                   后重置。每只狐狸获得最低颜色分。
                 </p>
                 <p>↻ 重掷　+1 额外骰　彩色 × 自选格</p>
+                <p>★ 标记 AI 首选。过线率估计的是当前局面最终拿到至少 281 分的概率。AI 会模拟部分候选的后续掷骰，优先保过线机会，同时考虑终分。悬停可看估值来源。即使显示 100%，后续骰面仍可能改变结果。</p>
               </>
             ) : modal === "终局结算" ? (
               <>
