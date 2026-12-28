@@ -1,9 +1,9 @@
 from pathlib import Path
-import csv,subprocess,math,statistics,time,sys
+import csv,subprocess,math,statistics,time,sys,os
 root=Path(__file__).resolve().parents[2]
-exe=root/"engine/target/release/examples/mcts_compare.exe"
+exe=root/"engine/target/release/examples"/("mcts_compare.exe" if os.name=="nt" else "mcts_compare")
 model=root/"models/zero-roll-s101-V74.bin"
-out=Path(__file__).resolve().parent
+out=root/"engine/target/mcts-pilot"
 first=int(sys.argv[1]) if len(sys.argv)>1 else 9001000
 n=int(sys.argv[2]) if len(sys.argv)>2 else 128
 workers=int(sys.argv[3]) if len(sys.argv)>3 else 1
@@ -11,7 +11,7 @@ batch=32
 modes=[("zero","zero","50000nodes"),("E50k","expectimax","50000nodes"),("M50k","mcts","50000nodes"),("E5ms","expectimax","5ms"),("M5ms","mcts","5ms")]
 allrows={label:[] for label,_,_ in modes}; wall={label:0. for label,_,_ in modes}
 run=out/f"data-{first}-{n}-{workers}"
-run.mkdir(exist_ok=False)
+run.mkdir(parents=True,exist_ok=False)
 def summary():
  base={int(r["seed"]):int(r["score"]) for r in allrows["zero"]}
  for label,_,_ in modes:

@@ -11,7 +11,7 @@ V74 = Path("models/zero-roll-s101-V74.bin")
 
 
 def evaluate(label, model, mode, n, threads):
-    output = Path(f"docs/phase5b-{label}.csv")
+    output = Path(f"docs/data/phase5b/phase5b-{label}.csv")
     if output.exists():
         raise FileExistsError(f"Move previous results before rerunning: {output}")
     args = [str(EXE), str(model), "9000000", str(n), str(threads), mode, "81000000"]

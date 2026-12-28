@@ -1,5 +1,7 @@
 # 第二轮搜索与推理优化实测报告（结构、表示、缓存与 PGO）
 
+> 结项归档：完整诊断和消融报告保存在 [evidence.txt](../experiments/opt-round2/evidence.txt)，历史一次性脚本在 [a76e573](https://github.com/Kcalb35/foxzero/tree/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/opt-round2)。最终复现脚本和精确前版源码压缩档仍在，fresh checkout 可复现；输出至 engine/target/opt-round2，不覆盖归档。
+
 2026-12-28 · Windows x86-64 · AMD Ryzen 5 5600G（6C12T，Zen 3：AVX2/FMA/BMI2/POPCNT，无 AVX-512 / AVX-VNNI）· Rust 1.101.0（LLVM 23.1.8）· V74
 
 本轮在前一轮 INT16 NNUE 与跨掷骰估值缓存基线（[search-speed.md](search-speed.md)）之上，系统性验证了 9 项 P0/P1/P2 优化方向（Profile、冗余诊断、编译/PGO、完整子树缓存、小型置换表与紧凑键、紧凑 `SearchState`、动作交换性 POR、NNUE 二层与编码、R6P 分支定界），**在严格逐候选 `f32::to_bits()` 完全一致的前提下**，保留经实测有效且简洁的改动，淘汰无收益或负收益方案。

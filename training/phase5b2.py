@@ -66,7 +66,7 @@ def screen():
 
 
 RUN = Path("runs/phase5b2")
-DOC = Path("docs")
+DOC = Path("docs/data/phase5b")
 CONFIRM = (1712,1536)
 COMPARE = (3248,1536)
 

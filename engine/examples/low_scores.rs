@@ -53,7 +53,7 @@ fn main() {
     for seed in [9000056u64, 9000115] {
         let env = GameStreams::new(seed).env.next_u64();
         for mode in ["zero", "1000ms"] {
-            let csv = std::fs::read_to_string(format!("docs/phase5b-{mode}.csv")).unwrap();
+            let csv = std::fs::read_to_string(format!("docs/data/phase5b/phase5b-{mode}.csv")).unwrap();
             let fields: Vec<_> = csv
                 .lines()
                 .find(|r| r.starts_with(&format!("{seed},")))

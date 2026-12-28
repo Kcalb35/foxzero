@@ -8,7 +8,7 @@ import numpy as np
 
 ROOT = Path("runs/phase5b")
 SRC = Path("runs/v75_s101_zero_roll")
-DOC = Path("docs")
+DOC = Path("docs/data/phase5b")
 
 
 def load(path):

@@ -1,6 +1,10 @@
+# 整数 NNUE 与估值缓存：历史试验
+
+历史试验：早期实验代码保存在 [a76e573 的 experiments/nnue](https://github.com/Kcalb35/foxzero/tree/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/nnue)，以下复现命令针对当时的源码。当前正式估值缓存为 16,384 槽、8,192 个 2 路 bucket，512 KiB；历史报告中的 32,768 槽为当时基线。
+
 ## 正式引擎用法
 
-1-Roll 默认在首次分析时分配 32,768 项估值缓存，随 Search 实例释放。只缓存同一模型的非终局分数。实际掷骰后 reset 清理确定性搜索表，纯估值可跨掷骰保留。调试改骰、回放跳转后应清除旧分析。单独的 Greedy 和 0-Roll 无需分配该表。
+1-Roll 当前在首次分析时分配 16,384 项估值缓存（2 路、512 KiB），随 Search 实例释放。只缓存同一模型的非终局分数。实际掷骰后 reset 清理确定性搜索表，纯估值可跨掷骰保留。调试改骰、回放跳转后应清除旧分析。单独的 Greedy 和 0-Roll 无需分配该表。
 
 ```powershell
 cargo build --release --manifest-path engine/Cargo.toml --example expectimax --example learn

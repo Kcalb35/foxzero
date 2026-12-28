@@ -1,5 +1,7 @@
 ﻿# 0-Roll 与 1-Roll 搜索优化实测
 
+> 历史试验：第一轮反向补丁和临时消融脚本保存在 [a76e573 的 experiments/search-speed](https://github.com/Kcalb35/foxzero/tree/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/search-speed)。以下复现命令记录历史流程，不应直接应用于后续已改动的源码；最终版本使用 experiments/benchmark.py。
+
 2026-12-28 · Windows x86-64 · Ryzen 5 5600G · Rust 1.101.0 Release · V74
 
 本轮以已集成 INT16 NNUE 和跨掷骰估值缓存的引擎为基准。每一行都在同一精度内比较。**INT16 单线程 5 万节点从 6.72 ms 降至 4.15 ms，8 线程自玩从 18.91 局/秒提高到 32.91 局/秒。** 模型、规则、随机流、动作次序、节点预算和采样计划保持原样。默认仍为 FP32。
@@ -47,6 +49,6 @@ cargo test --manifest-path engine/Cargo.toml
 .venv/Scripts/python.exe -B experiments/search-speed/selfplay.py
 ```
 
-[基准脚本](../experiments/search-speed/bench.py)在 engine/target/roll-speed 副本中应用[反向补丁](../experiments/search-speed/baseline.patch)还原旧版，正式源码不变。V74 权重来自 models/zero-roll-s101-V74.bin。评测关闭探索，环境验证种子从 9002000 开始，审计从 9000000 开始，各按表中局数连续递增，搜索种子加 72000000。环境随机流按轮次、阶段、掷骰序号、颜色对齐。分批轮换运行顺序。未使用保留测试集。自玩环境与搜索种子分别从 2200000000、3200000000 开始。逐局 CSV 在隔离目录，样本写入独立的新目录。
+[基准脚本](https://github.com/Kcalb35/foxzero/blob/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/search-speed/bench.py)在 engine/target/roll-speed 副本中应用[反向补丁](https://github.com/Kcalb35/foxzero/blob/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/search-speed/baseline.patch)还原旧版，正式源码不变。V74 权重来自 models/zero-roll-s101-V74.bin。评测关闭探索，环境验证种子从 9002000 开始，审计从 9000000 开始，各按表中局数连续递增，搜索种子加 72000000。环境随机流按轮次、阶段、掷骰序号、颜色对齐。分批轮换运行顺序。未使用保留测试集。自玩环境与搜索种子分别从 2200000000、3200000000 开始。逐局 CSV 在隔离目录，样本写入独立的新目录。
 
-[最终结果与候选审计](../experiments/search-speed/results.csv) · [自玩结果和文件摘要](../experiments/search-speed/selfplay.txt) · [自玩脚本](../experiments/search-speed/selfplay.py)
+[最终结果与候选审计](../experiments/search-speed/results.csv) · [自玩结果和文件摘要](../experiments/search-speed/selfplay.txt) · [自玩脚本](https://github.com/Kcalb35/foxzero/blob/a76e573d0710811eecaa8ecaf6406b8d236e36ee/experiments/search-speed/selfplay.py)

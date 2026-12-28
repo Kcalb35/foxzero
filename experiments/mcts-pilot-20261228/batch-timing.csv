@@ -1,0 +1,21 @@
+policy,batch_offset,log
+E50k,0,mode=expectimax budget=50000nodes horizon=1 c=15 games=32 wall_s=5.478990
+E50k,32,mode=expectimax budget=50000nodes horizon=1 c=15 games=32 wall_s=4.887128
+E50k,64,mode=expectimax budget=50000nodes horizon=1 c=15 games=32 wall_s=4.680382
+E50k,96,mode=expectimax budget=50000nodes horizon=1 c=15 games=32 wall_s=4.638884
+E5ms,0,mode=expectimax budget=5ms horizon=1 c=15 games=32 wall_s=6.348250
+E5ms,32,mode=expectimax budget=5ms horizon=1 c=15 games=32 wall_s=6.470045
+E5ms,64,mode=expectimax budget=5ms horizon=1 c=15 games=32 wall_s=6.401661
+E5ms,96,mode=expectimax budget=5ms horizon=1 c=15 games=32 wall_s=6.363740
+M50k,0,mode=mcts budget=50000nodes horizon=1 c=15 games=32 wall_s=16.705101
+M50k,32,mode=mcts budget=50000nodes horizon=1 c=15 games=32 wall_s=16.989535
+M50k,64,mode=mcts budget=50000nodes horizon=1 c=15 games=32 wall_s=15.784035
+M50k,96,mode=mcts budget=50000nodes horizon=1 c=15 games=32 wall_s=15.681267
+M5ms,0,mode=mcts budget=5ms horizon=1 c=15 games=32 wall_s=7.100335
+M5ms,32,mode=mcts budget=5ms horizon=1 c=15 games=32 wall_s=7.244898
+M5ms,64,mode=mcts budget=5ms horizon=1 c=15 games=32 wall_s=7.242201
+M5ms,96,mode=mcts budget=5ms horizon=1 c=15 games=32 wall_s=7.243886
+zero,0,mode=zero budget=50000nodes horizon=1 c=15 games=32 wall_s=0.035356
+zero,32,mode=zero budget=50000nodes horizon=1 c=15 games=32 wall_s=0.027968
+zero,64,mode=zero budget=50000nodes horizon=1 c=15 games=32 wall_s=0.028384
+zero,96,mode=zero budget=50000nodes horizon=1 c=15 games=32 wall_s=0.031681

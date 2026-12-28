@@ -3,7 +3,7 @@ import json
 import numpy as np
 
 root = Path("docs")
-rows = [json.loads(line) for line in (root/"phase5b-low.jsonl").read_text().splitlines()]
+rows = [json.loads(line) for line in (root/"data/phase5b/phase5b-low.jsonl").read_text().splitlines()]
 colors = "黄蓝绿橙紫白"
 def mark(x):
     if x=="Green":
@@ -42,7 +42,7 @@ def track(r):
 
 out=["""# 两局低分复盘 · V74
 
-读取原始 [1 秒档](phase5b-1000ms.csv) 和 [0-Roll](phase5b-zero.csv) 的动作索引，逐步检查合法性、决策数、分歧数与终分。共复现 175 步决策。时间预算下每步原始估值未保存，下文的 1-Roll 估值均为重算。未调用保留测试集。
+读取原始 [1 秒档](data/phase5b/phase5b-1000ms.csv) 和 [0-Roll](data/phase5b/phase5b-zero.csv) 的动作索引，逐步检查合法性、决策数、分歧数与终分。共复现 175 步决策。时间预算下每步原始估值未保存，下文的 1-Roll 估值均为重算。未调用保留测试集。
 
 **读表方法**　两条路线分叉后，步号不可直接对齐。先看 1-Roll 实际轨迹上同一局面的 0-Roll 建议，再看独立的 0-Roll 实战轨迹。骰面依次为黄、蓝、绿、橙、紫、白，含已锁定的骰子。黄区括号为从 1 开始的行、列。分区依次为黄、蓝、绿、橙、紫、狐狸。估值为 V74 的 0-Roll 对两个动作的预测终分。动作后分区只含已到手的分数。
 
@@ -80,7 +80,7 @@ for seed in (9000056,9000115):
     out.extend(["\n".join(lines),"### 1-Roll 逐步复盘",track(one),"### 0-Roll 独立路线",track(zero)])
 out.append("""## 复现与原始数据
 
-[逐步状态、投骰、备选动作和模拟终分](phase5b-low.jsonl)由 [Rust 复盘程序](../engine/examples/low_scores.rs)生成。原始选骰索引只用来回放。反事实评估的未来骰面与模型隔离，独立模拟环境种子分别从 4200000000、4300000000 开始。配对区间用均值 ± 1.96 倍标准误，未做多重比较调整。每处首次计时复算沿用原搜索种子，另外四次按一亿递增。重新运行时采样量和数值随负载波动。
+[逐步状态、投骰、备选动作和模拟终分](data/phase5b/phase5b-low.jsonl)由 [Rust 复盘程序](../engine/examples/low_scores.rs)生成。原始选骰索引只用来回放。反事实评估的未来骰面与模型隔离，独立模拟环境种子分别从 4200000000、4300000000 开始。配对区间用均值 ± 1.96 倍标准误，未做多重比较调整。每处首次计时复算沿用原搜索种子，另外四次按一亿递增。重新运行时采样量和数值随负载波动。
 
 在仓库根目录运行以下命令。新轨迹写入新文件，报告脚本默认从已存档数据重建。
 
